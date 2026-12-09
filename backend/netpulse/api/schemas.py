@@ -11,7 +11,7 @@ disso.
 from datetime import UTC, datetime
 from typing import Annotated, Any
 
-from pydantic import BaseModel, ConfigDict, Field, PlainSerializer, model_validator
+from pydantic import BaseModel, ConfigDict, Field, PlainSerializer, field_validator, model_validator
 
 from netpulse.models import AssetKind, CheckType, IncidentStatus, Severity, Status
 
@@ -50,6 +50,12 @@ class CheckRead(BaseModel):
     interval_seconds: int
     timeout_seconds: float
     enabled: bool
+
+    @field_validator("params", mode="before")
+    @classmethod
+    def public_params(cls, params: dict[str, Any]) -> dict[str, Any]:
+        allowed = {"port", "oid", "server_name", "warn_days", "degraded_above_ms", "version"}
+        return {key: value for key, value in (params or {}).items() if key in allowed}
 
 
 class CheckUpdate(BaseModel):

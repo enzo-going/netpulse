@@ -7,7 +7,7 @@ import pytest
 from sqlmodel import Session, select
 
 from netpulse.checks.base import CheckFn, CheckOutcome, CheckTarget
-from netpulse.collector import Collector, due_checks
+from netpulse.collector import Collector, Job, due_checks
 from netpulse.config import get_settings
 from netpulse.models import (
     Asset,
@@ -31,6 +31,30 @@ def make_asset(session: Session, name: str, address: str, **check_kwargs) -> Che
     session.add(check)
     session.flush()
     return check
+
+
+async def test_coleta_real_confere_dns_e_usa_endereco_validado(monkeypatch) -> None:
+    monkeypatch.setenv("NETPULSE_MODE", "live")
+    monkeypatch.setenv("NETPULSE_ALLOWED_NETWORKS", "192.0.2.0/24")
+    get_settings.cache_clear()
+    observed = []
+
+    async def resolve(host, _port):
+        address = "192.0.2.15" if host == "approved.example" else "198.51.100.10"
+        return [(None, None, None, "", (address, 0))]
+
+    async def run(target):
+        observed.append((target.address, target.param("server_name")))
+        return CheckOutcome(Status.UP)
+
+    monkeypatch.setattr(asyncio.get_running_loop(), "getaddrinfo", resolve)
+    monkeypatch.setattr("netpulse.collector.get_runner", lambda _kind: run)
+    collector = Collector()
+    denied = Job(1, 1, CheckType.SSL, CheckTarget("denied.example"))
+    allowed = Job(2, 2, CheckType.SSL, CheckTarget("approved.example"))
+    assert (await collector.execute(denied)).status is Status.UNKNOWN
+    assert (await collector.execute(allowed)).status is Status.UP
+    assert observed == [("192.0.2.15", "approved.example")]
 
 
 def constant_factory(outcome: CheckOutcome):
