@@ -5,7 +5,7 @@ from __future__ import annotations
 from enum import StrEnum
 from functools import lru_cache
 
-from pydantic import Field
+from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -24,6 +24,10 @@ class Settings(BaseSettings):
     )
 
     mode: Mode = Field(default=Mode.DEMO, validation_alias="NETPULSE_MODE")
+    api_password: SecretStr | None = Field(
+        default=None, min_length=24, validation_alias="NETPULSE_API_PASSWORD"
+    )
+    allowed_networks: str = Field(default="", validation_alias="NETPULSE_ALLOWED_NETWORKS")
     database_url: str = Field(
         default="sqlite:///./data/netpulse.db",
         validation_alias="NETPULSE_DATABASE_URL",

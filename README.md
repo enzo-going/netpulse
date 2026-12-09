@@ -64,7 +64,15 @@ real teria registrado naquele minuto — incluindo a queda roteirizada da filial
 Ajuste com `--horas N`, ou desligue com `--horas 0`.
 
 Para monitorar uma rede de verdade, copie `.env.example` para `.env` e troque
-`NETPULSE_MODE` para `live`.
+`NETPULSE_MODE` para `live`. Configure `NETPULSE_API_PASSWORD` com uma senha
+aleatória de pelo menos 24 caracteres e acesse o painel com o usuário `admin`.
+Para acessar de outra máquina, coloque a API atrás de um proxy HTTPS e mantenha
+a porta interna privada. Em `NETPULSE_ALLOWED_NETWORKS`, informe os CIDRs
+autorizados para a coleta, separados por vírgulas. Com a lista vazia, o coletor
+real não inicia conexões com ativos.
+
+A integração de IA também exige senha no modo de demonstração. Ela recebe
+contagens agregadas por tipo e estado do check e reaproveita o parecer recente.
 
 ## API
 

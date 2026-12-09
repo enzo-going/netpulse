@@ -94,6 +94,43 @@ class TestHealth:
         assert "NetPulse dashboard" in resposta.text
 
 
+def test_api_real_fecha_sem_senha_e_exige_credencial(client, monkeypatch) -> None:
+    monkeypatch.setenv("NETPULSE_MODE", "live")
+    monkeypatch.delenv("NETPULSE_API_PASSWORD", raising=False)
+    get_settings.cache_clear()
+    assert client.get("/api/health").status_code == 200
+    assert client.get("/api/assets").status_code == 503
+
+    senha = "senha-de-teste-sem-uso-em-producao"
+    monkeypatch.setenv("NETPULSE_API_PASSWORD", senha)
+    get_settings.cache_clear()
+    assert client.get("/api/assets").status_code == 401
+    assert client.get("/api/assets", auth=("admin", senha)).status_code == 200
+    assert (
+        client.get(
+            "/api/assets", auth=("admin", senha), headers={"Origin": "http://localhost:5173"}
+        ).status_code
+        == 403
+    )
+    assert (
+        client.post(
+            "/api/assets", auth=("admin", senha), headers={"Origin": "https://outro.example"}
+        ).status_code
+        == 403
+    )
+
+
+def test_parametros_publicos_ocultam_comunidade_snmp(client, engine) -> None:
+    (check_id,) = criar_ativo(
+        engine,
+        "impressora",
+        "192.0.2.43",
+        [(CheckType.SNMP, {"port": 161, "community": "privada"})],
+    )
+    assert client.get(f"/api/checks/{check_id}").json()["params"] == {"port": 161}
+    assert client.get("/api/assets").json()[0]["checks"][0]["check"]["params"] == {"port": 161}
+
+
 class TestCriacao:
     def test_cria_ativo_com_checks(self, client: TestClient) -> None:
         resposta = client.post(
@@ -370,18 +407,27 @@ class TestIncidentes:
             incident_id = incident.id
 
         monkeypatch.setenv("ANTHROPIC_API_KEY", "chave-de-teste")
+        senha = "senha-de-teste-sem-uso-em-producao"
+        monkeypatch.setenv("NETPULSE_API_PASSWORD", senha)
         get_settings.cache_clear()
+        chamadas = 0
 
         def fake_analysis(_session, current, settings) -> str:
+            nonlocal chamadas
+            chamadas += 1
             current.analysis = "Hipotese controlada para teste."
             current.analysis_model = settings.ai_model
             current.analysis_at = utcnow()
             return current.analysis
 
         monkeypatch.setattr("netpulse.analysis.generate_analysis", fake_analysis)
-        resposta = client.post(f"/api/incidents/{incident_id}/analysis")
+        rota = f"/api/incidents/{incident_id}/analysis"
+        assert client.post(rota).status_code == 401
+        resposta = client.post(rota, auth=("admin", senha))
         assert resposta.status_code == 200
         assert resposta.json()["analysis"] == "Hipotese controlada para teste."
+        assert client.post(rota, auth=("admin", senha)).json() == resposta.json()
+        assert chamadas == 1
 
 
 def test_openapi_e_gerado(client: TestClient) -> None:

@@ -137,11 +137,13 @@ def test_pedido_nao_envia_amostragem_e_deixa_folga_para_o_pensamento(provedor, i
     assert not {"temperature", "top_p", "top_k"} & pedido.keys()
     assert pedido["model"] == "claude-sonnet-5"
     assert pedido["max_tokens"] >= 4000
-    assert "dados nao confiaveis" in pedido["system"]
+    assert "dados foram agregados" in pedido["system"]
     contexto = pedido["messages"][0]["content"]
-    assert "sw-filial" in contexto
-    assert "local=Filial Centro" in contexto
-    assert "observacao=sem resposta ao ping" in contexto
+    assert "check=ping; estado=down; total=1" in contexto
+    assert "sw-filial" not in contexto
+    assert "Filial Centro" not in contexto
+    assert "sem resposta ao ping" not in contexto
+    assert "10.0.5.0/24" not in contexto
 
 
 def test_modelo_padrao_vai_com_fallback_no_servidor(provedor, incidente) -> None:

@@ -1,17 +1,19 @@
 """Montagem da aplicacao FastAPI."""
 
-from collections.abc import AsyncIterator
+import base64
+import hmac
+from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import RedirectResponse
+from fastapi.responses import JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 
 from netpulse import __version__
 from netpulse.api.routers import assets, checks, incidents, overview
-from netpulse.config import get_settings
+from netpulse.config import Mode, get_settings
 from netpulse.db import init_db
 
 # O front em desenvolvimento roda no Vite; em producao ele e servido pela mesma
@@ -44,6 +46,38 @@ def create_app(*, lifespan_enabled: bool = True) -> FastAPI:
         description=DESCRIPTION,
         lifespan=lifespan if lifespan_enabled else None,
     )
+
+    @app.middleware("http")
+    async def authenticate(
+        request: Request, call_next: Callable[[Request], Awaitable[Response]]
+    ) -> Response:
+        settings = get_settings()
+        if settings.mode is Mode.DEMO and not settings.ai_enabled and settings.api_password is None:
+            return await call_next(request)
+        if request.url.path == "/api/health":
+            return await call_next(request)
+        if settings.api_password is None:
+            return JSONResponse({"detail": "configure NETPULSE_API_PASSWORD"}, status_code=503)
+
+        scheme, _, token = request.headers.get("Authorization", "").partition(" ")
+        expected = f"admin:{settings.api_password.get_secret_value()}".encode()
+        try:
+            credentials = (
+                base64.b64decode(token, validate=True) if scheme.lower() == "basic" else b""
+            )
+        except ValueError:
+            credentials = b""
+        if not hmac.compare_digest(credentials, expected):
+            return JSONResponse(
+                {"detail": "autenticacao obrigatoria"},
+                status_code=401,
+                headers={"WWW-Authenticate": 'Basic realm="NetPulse", charset="UTF-8"'},
+            )
+        origin = request.headers.get("Origin")
+        own_origin = f"{request.url.scheme}://{request.url.netloc}"
+        if origin and origin != own_origin:
+            return JSONResponse({"detail": "origem nao autorizada"}, status_code=403)
+        return await call_next(request)
 
     app.add_middleware(
         CORSMiddleware,

@@ -9,9 +9,11 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import socket
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
+from ipaddress import ip_address, ip_network
 
 from sqlalchemy import func
 from sqlmodel import Session, select
@@ -103,6 +105,12 @@ class Collector:
         settings = get_settings()
         self.engine = engine
         self.max_concurrency = max_concurrency or settings.max_concurrency
+        self.check_networks = runner_factory is None and settings.mode is Mode.LIVE
+        self.allowed_networks = tuple(
+            ip_network(network.strip())
+            for network in settings.allowed_networks.split(",")
+            if self.check_networks and network.strip()
+        )
 
         if runner_factory is None:
             if settings.mode is Mode.DEMO:
@@ -122,7 +130,32 @@ class Collector:
             return CheckOutcome.unknown(str(exc))
 
         try:
-            return await runner(job.target)
+            target = job.target
+            if self.check_networks:
+                if not self.allowed_networks:
+                    return CheckOutcome.unknown("nenhuma rede de coleta autorizada")
+                resolved = await asyncio.wait_for(
+                    asyncio.get_running_loop().getaddrinfo(target.address, None),
+                    timeout=target.timeout,
+                )
+                addresses = (ip_address(info[4][0]) for info in resolved)
+                allowed = next(
+                    (
+                        address
+                        for address in addresses
+                        if any(address in network for network in self.allowed_networks)
+                    ),
+                    None,
+                )
+                if allowed is None:
+                    return CheckOutcome.unknown("destino fora das redes autorizadas")
+                params = dict(target.params)
+                if job.check_type is CheckType.SSL and not params.get("server_name"):
+                    params["server_name"] = target.address
+                target = replace(target, address=str(allowed), params=params)
+            return await runner(target)
+        except (TimeoutError, socket.gaierror):
+            return CheckOutcome.unknown("nao foi possivel resolver o destino da coleta")
         except asyncio.CancelledError:
             raise
         except Exception as exc:  # fronteira de isolamento do ciclo de coleta
